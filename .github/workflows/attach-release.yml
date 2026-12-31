@@ -1,0 +1,20 @@
+name: Attach APK to v1.3.0 Release
+on:
+  push:
+    paths:
+      - '.github/workflows/attach-release.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+  actions: read
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built APK artifact and upload to v1.3.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 52971134894 -R "${{ github.repository }}" -n tiny-voice-translate-apk -D /tmp/apk
+          mv /tmp/apk/app-debug.apk /tmp/tiny-voice-translate-v1.3.0.apk
+          gh release upload v1.3.0 /tmp/tiny-voice-translate-v1.3.0.apk -R "${{ github.repository }}" --clobber
