@@ -237,14 +237,13 @@ class BubbleAccessibilityService : AccessibilityService() {
         var top = 0
         try {
             val wins = windows ?: return 0
+            val minHeight = (screenH * 0.18f).roundToInt()
             for (w in wins) {
-                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && w.isVisible) {
-                    val r = Rect()
-                    w.getBoundsInScreen(r)
-                    val minHeight = (screenH * 0.18f).roundToInt()
-                    if (r.height() >= minHeight && r.top > 0) {
-                        if (top == 0 || r.top < top) top = r.top
-                    }
+                if (w.type != AccessibilityWindowInfo.TYPE_INPUT_METHOD) continue
+                val r = Rect()
+                w.getBoundsInScreen(r)
+                if (r.height() >= minHeight && r.top > 0 && r.top < screenH) {
+                    if (top == 0 || r.top < top) top = r.top
                 }
             }
         } catch (e: Exception) {
@@ -252,11 +251,12 @@ class BubbleAccessibilityService : AccessibilityService() {
         return top
     }
 
+    /** The soft keyboard window is listed (with a non-empty frame) only while it is on screen. */
     private fun isImeWindowVisible(): Boolean {
         try {
             val wins = windows ?: return false
             for (w in wins) {
-                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD && w.isVisible) {
+                if (w.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
                     val r = Rect()
                     w.getBoundsInScreen(r)
                     if (r.width() > 0 && r.height() > 0) return true
