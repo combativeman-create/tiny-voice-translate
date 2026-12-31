@@ -22,6 +22,19 @@
     <string name="paste_clipboard_only">متن کپی شد؛ در فیلد مورد نظر بچسبانید</string>
     <string name="paste_done">متن در فیلد قبلی درج شد</string>
 
+    <!-- v1.3 in-place floating recording bar -->
+    <string name="inline_mic_permission_needed">برای ضبط صدا، به برنامه دسترسی میکروفون بدهید</string>
+    <string name="mic_permission_granted">دسترسی میکروفون داده شد؛ حالا حباب گفتار مستقیم ضبط می‌کند</string>
+    <string name="mic_permission_denied">بدون دسترسی میکروفون، ضبط صدا ممکن نیست</string>
+    <string name="inline_no_speech">صدایی تشخیص داده نشد</string>
+    <string name="inline_paste_clipboard">متن کپی شد — بچسبانید</string>
+    <string name="inline_mic_error">میکروفون در دسترس نیست</string>
+    <string name="inline_transcribe_failed">تبدیل گفتار ناموفق بود — دوباره امتحان کنید</string>
+    <string name="dictation_channel_name">ضبط شناور صدا</string>
+    <string name="dictation_channel_desc">نگه داشتن میکروفون در حین دیکته حضوری روی نوار شناور</string>
+    <string name="dictation_notif_title">در حال ضبط صدا…</string>
+    <string name="dictation_notif_text">برای پایان دکمه ✓ و برای لغو دکمه ✕ را روی نوار شناور بزنید</string>
+
     <!-- floating bubble -->
     <string name="bubble_content_desc">حباب گفتار — باز کردن ضبط گفتار به متن</string>
     <string name="bubble_channel_name">حباب شناور</string>
@@ -31,6 +44,6 @@
 
     <!-- AccessibilityService (smart bubble) shown in Android settings -->
     <string name="accessibility_service_label">حباب هوشمند گفتار</string>
-    <string name="accessibility_service_summary">نمایش حباب میانبر گفتار کنار فیلد نوشتن — کاملاً آفلاین</string>
-    <string name="accessibility_service_description">سرویس «حباب هوشمند گفتار» فقط روی همین گوشی بررسی می‌کند که آیا فیلد نوشتن فعال است یا خیر، تا حباب میانبر «گفتار به متن» را نشان دهد یا پنهان کند. این سرویس هیچ متنی را نمی‌خواند، ذخیره نمی‌کند و هیچ چیزی به اینترنت نمی‌فرستد.</string>
+    <string name="accessibility_service_summary">دیکته حضوری روی نوار شناور کنار فیلد نوشتن — بدون ترک برنامه، کاملاً آفلاین</string>
+    <string name="accessibility_service_description">سرویس «حباب هوشمند گفتار» فقط روی همین گوشی بررسی می‌کند که آیا فیلد نوشتن فعال است یا خیر، تا حباب میانبر را نشان دهد یا پنهان کند. با زدن حباب، نوار ضبط شناور همان‌جا باز می‌شود و با زدن ✓ متنِ تبدیل‌شده در همان فیلد فعال درج می‌شود. این سرویس محتوای فیلدها را نمی‌خواند، ذخیره نمی‌کند و هیچ چیزی به اینترنت نمی‌فرستد.</string>
 </resources>

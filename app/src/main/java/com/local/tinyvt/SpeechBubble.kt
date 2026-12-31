@@ -30,9 +30,20 @@ object BubblePrefs {
     const val KEY_BUBBLE_ENABLED = "enabled"
     const val KEY_PENDING_OVERLAY = "pending"
 
+    /** v1.3: the language mode chosen in the main app («fa» Persian | «en» English | «auto»), so the
+     *  in-place floating dictation bar transcribes with the same language as the main page. */
+    const val KEY_ASR_MODE = "asr_mode"
+
     /** View size in dp (includes a few dp of room around the pill for the soft shadow). */
     const val SIZE_DP = 64
     const val MARGIN_DP = 4
+
+    /** "fa" (default), "en" or "auto". */
+    fun asrMode(context: Context): String {
+        val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val m = p.getString(KEY_ASR_MODE, "fa")
+        return if (m == "fa" || m == "en" || m == "auto") m else "fa"
+    }
 }
 
 /** Screen limits for dragging the bubble (re-read on demand: the keyboard changes maxY). */

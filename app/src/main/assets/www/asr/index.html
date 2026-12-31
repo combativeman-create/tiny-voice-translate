@@ -413,6 +413,8 @@ function setMode(m, save = true) {
   $("modeHint").textContent = MODE_HINT[m];
   if (m === "auto") ensureLid();
   if (save) try { localStorage.setItem(MODE_KEY, m); } catch {}
+  // v1.3: keep the smart floating dictation bar on the same language (stored in SharedPreferences)
+  try { if (window.AndroidBridge && window.AndroidBridge.setMode) window.AndroidBridge.setMode(m); } catch {}
   if (ready && !recording) status(`آماده است — حالت: ${MODE_LABEL[m]}؛ همه‌چیز آفلاین است.`);
 }
 function ensureLid() {

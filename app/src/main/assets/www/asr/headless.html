@@ -1,0 +1,533 @@
+<!doctype html>
+<html lang="fa">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>inline-asr</title>
+<style>html,body{margin:0;background:#101825;color:#94A3B8;font:11px monospace}#s{position:fixed;left:4px;top:4px;right:4px;white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="s">inline-asr</div>
+<script id="threads-src" type="text/plain">
+// Each engine has its own memory and helpers: live recognition and language ID can run concurrently.
+let MEM, H = 0, ctl, runTask;
+const mem = () => new Uint8Array(MEM.buffer);
+function str(p) { if (!p) return null; const m = mem(); let e = p; while (m[e]) e++; return new TextDecoder().decode(m.slice(p, e)); }
+const SPIN = 2000;  // checks before sleeping (the next step usually comes within microseconds)
+function parallel_for(n, task, ctx) {
+  ctl[1] = n; ctl[4] = task; ctl[5] = ctx; Atomics.store(ctl, 2, 0); Atomics.store(ctl, 3, 0);
+  Atomics.add(ctl, 0, 1); Atomics.notify(ctl, 0);
+  for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; runTask(task, ctx, i); }
+  // every helper reports once per step (all of them started before the first): ctx is not used after this returns
+  for (let k = 0, done; (done = Atomics.load(ctl, 3)) < H; k++) if (k > SPIN) Atomics.wait(ctl, 3, done, 1);
+}
+async function instantiate(m, name) {
+  const now = () => performance.now() / 1000;
+  if (m.mt && m.threads > 1 && self.crossOriginIsolated && typeof SharedArrayBuffer === "function") {
+    const helpers = [];
+    let src, timeout;
+    try {
+      MEM = new WebAssembly.Memory({ initial: 1024, maximum: 16384, shared: true });
+      ctl = new Int32Array(new SharedArrayBuffer(64));  // step, n, next task, helpers done, task, ctx
+      const mod = new WebAssembly.Module(m.mt);
+      const ex = new WebAssembly.Instance(mod, { env: { memory: MEM, now, parallel_for } }).exports;
+      runTask = ex[name + "_web_task"];
+      if (!runTask) throw new Error("not a threaded build");
+      const STACK = 1 << 20, alloc = ex[name + "_alloc"];
+      src = URL.createObjectURL(new Blob([m.helper], { type: "text/javascript" }));
+      await new Promise((resolve, reject) => {
+        let up = 0;
+        timeout = setTimeout(() => reject(new Error("helper startup timed out")), 10000);
+        for (let k = 1; k < m.threads; k++) {
+          const w = new Worker(src);
+          helpers.push(w);
+          w.onerror = w.onmessageerror = e => { e.preventDefault(); reject(e); };
+          w.onmessage = () => { if (++up === m.threads - 1) resolve(); };
+          w.postMessage({ mod, name, memory: MEM, ctl, top: alloc(STACK) + STACK, tls: alloc(ex.__tls_size.value), spin: SPIN });
+        }
+      });
+      H = helpers.length;
+      for (const w of helpers) w.onerror = w.onmessageerror = w.onmessage = null;
+      return ex;
+    } catch (err) {
+      helpers.forEach(w => w.terminate());
+      runTask = null;
+      console.warn(name + ": using one thread", err);
+    } finally {
+      clearTimeout(timeout);
+      if (src) URL.revokeObjectURL(src);
+    }
+  }
+  const ex = new WebAssembly.Instance(new WebAssembly.Module(m.wasm), { env: { now } }).exports;
+  MEM = ex.memory;
+  return ex;
+}
+</script>
+<script id="worker-src" type="text/plain">
+// Recognition worker: tinyasr (WebAssembly), one Models per downloaded model, one Session per recording. All the
+// session logic (streaming pass, re-decodes, Silero VAD, end of turn) is in the library; this only moves bytes and JSON.
+let x = null;
+const models = {};  // file -> tinyasr_models pointer
+const BEAM = 1;  // beam width of the full-context pass (0: the library's default, 4; 1: greedy): greedy, beam 4 is ~20% slower in wasm
+let S = 0, M = 0;
+function put(b) { const p = x.tinyasr_alloc(b.length); mem().set(b, p); return [p, b.length]; }
+function cstr(s) { return put(new TextEncoder().encode(s + "\0")); }
+function free([p, n]) { x.tinyasr_dealloc(p, n); }
+function withPcm(a, f) {
+  const p = x.tinyasr_alloc(a.length * 4);
+  new Float32Array(MEM.buffer, p, a.length).set(a);
+  try { return f(p); } finally { x.tinyasr_dealloc(p, a.length * 4); }
+}
+let vad = null, para = null;
+
+function load(file, buf) {
+  if (models[file]) return;
+  const a = put(new Uint8Array(buf)), v = put(vad), err = x.tinyasr_alloc(256);
+  const m = x.tinyasr_load(a[0], a[1], v[0], v[1], err, 256);
+  free(a); free(v);
+  const e = str(err); x.tinyasr_dealloc(err, 256);
+  if (!m) throw new Error(e || "could not load " + file);
+  if (para) {
+    const pb = put(para), pe = x.tinyasr_alloc(256);
+    x.tinyasr_set_para(m, pb[0], pb[1], pe, 256);
+    free(pb); x.tinyasr_dealloc(pe, 256);
+  }
+  if (H) x.tinyasr_set_parallel_for(m, x.tinyasr_web_parallel_for(), 0, H + 1);
+  models[file] = m;
+}
+// A session / file takes exactly one language (tinylid picks it, below); without one, or with several, the library
+// returns NULL and says why
+function create(make, lang) {
+  const l = cstr(lang || ""), err = x.tinyasr_alloc(512);
+  mem()[err] = 0;
+  const p = make(l[0], err, 512), e = str(err);
+  free(l); x.tinyasr_dealloc(err, 512);
+  if (!p) throw new Error(e || "could not start recognition");
+  return p;
+}
+const newSession = lang => create((l, err, n) => x.tinyasr_session_new(M, l, x.tinyasr_clock(), BEAM, 0, err, n), lang);
+function stop() {
+  if (!S) return;
+  postMessage({ type: "events", ev: JSON.parse(str(x.tinyasr_session_finish(S))) });
+  x.tinyasr_session_free(S); S = 0;
+}
+
+onmessage = async ev => {
+  const m = ev.data;
+  try {
+    if (m.type === "init") {
+      vad = new Uint8Array(m.vad);
+      para = m.para ? new Uint8Array(m.para) : null;
+      x = await instantiate(m, "tinyasr");
+      postMessage({ type: "ready", threads: H + 1 });
+    } else if (m.type === "model") {
+      const t = performance.now();
+      load(m.file, m.buf);
+      postMessage({ type: "loaded", file: m.file, ms: performance.now() - t });
+    } else if (m.type === "start") {
+      stop();
+      M = models[m.file];
+      S = newSession(m.lang);
+    } else if (m.type === "replay") {
+      // auto-detect switched the language: the old session is dropped (no events), a new one hears the recording so far
+      if (S) { x.tinyasr_session_free(S); S = 0; }
+      M = models[m.file];
+      S = newSession(m.lang);
+      const ev = [];
+      for (const c of m.chunks) ev.push(...JSON.parse(str(withPcm(c, p => x.tinyasr_session_push(S, p, c.length)))));
+      postMessage({ type: "events", reset: true, ev });
+      if (m.finish) stop();
+    } else if (m.type === "audio") {
+      if (S) postMessage({ type: "events", ev: JSON.parse(str(withPcm(m.x, p => x.tinyasr_session_push(S, p, m.x.length)))) });
+    } else if (m.type === "stop") {
+      stop(); postMessage({ type: "stopped" });
+    } else if (m.type === "file") {
+      stop();
+      const t = performance.now();
+      const totalSec = m.x.length / 16000;
+      const f = create((l, err, n) => x.tinyasr_file_new(models[m.file], l, BEAM, err, n), m.lang);
+      const drain = () => {
+        for (let r; (r = x.tinyasr_file_next(f));) {
+          postMessage({ type: "events", ev: [{ type: "commit", words: JSON.parse(str(r)) }] });
+          postMessage({ type: "progress", done: totalSec > 0 ? Math.min(1, x.tinyasr_file_position(f) / totalSec) : 1, lang: str(x.tinyasr_file_lang(f)) });
+        }
+      };
+      for (let off = 0; off < m.x.length; off += 80000) {
+        const ch = m.x.subarray(off, Math.min(off + 80000, m.x.length));
+        withPcm(ch, p => x.tinyasr_file_push(f, p, ch.length));
+        drain();
+      }
+      x.tinyasr_file_finish(f);
+      drain();
+      const lang = str(x.tinyasr_file_lang(f));
+      x.tinyasr_file_free(f);
+      postMessage({ type: "filedone", rtf: (performance.now() - t) / 1000 / totalSec, lang });
+    }
+  } catch (err) { postMessage({ type: "error", text: String(err && err.stack || err) }); }
+};
+</script>
+<script id="helper-src" type="text/plain">
+// A helper thread of either engine: the same module on the shared memory, its own stack and thread-local
+// storage; runs its share of every parallel step (see parallel_for there)
+onmessage = ev => {
+  const w = ev.data;
+  const e = new WebAssembly.Instance(w.mod, { env: { memory: w.memory, now: () => performance.now() / 1000, parallel_for: () => { throw new Error("nested parallel step"); } } }).exports;
+  e.__stack_pointer.value = w.top; e.__wasm_init_tls(w.tls);
+  postMessage("up");
+  const ctl = w.ctl, runTask = e[w.name + "_web_task"]; let seen = 0;
+  for (;;) {
+    for (let k = 0; Atomics.load(ctl, 0) === seen; k++) if (k > w.spin) Atomics.wait(ctl, 0, seen);
+    seen = Atomics.load(ctl, 0);
+    const n = ctl[1], task = ctl[4], ctx = ctl[5];
+    for (;;) { const i = Atomics.add(ctl, 2, 1); if (i >= n) break; runTask(task, ctx, i); }
+    Atomics.add(ctl, 3, 1); Atomics.notify(ctl, 3);
+  }
+};
+</script>
+<script id="lid-src" type="text/plain">
+// tinylid (spoken language ID; in tinyasr's WebAssembly, its own instance and helpers here): {type:"init", wasm,
+// model} -> {type:"ready", langs};
+// {type:"predict", id, x} -> {type:"probs", id, probs} (16 kHz mono, the clip's real length)
+let ex, h, n;
+onmessage = async ev => {
+  const m = ev.data;
+  if (m.type === "init") {
+    ex = await instantiate(m, "tinyasr");
+    const b = new Uint8Array(m.model), p = ex.tinylid_alloc(b.length);
+    mem().set(b, p);
+    h = ex.tinylid_load(p, b.length); ex.tinylid_dealloc(p, b.length);
+    if (H) ex.tinylid_set_parallel_for(h, ex.tinyasr_web_parallel_for(), 0, H + 1);
+    n = ex.tinylid_num_languages(h);
+    const langs = [];
+    for (let i = 0; i < n; i++) langs.push(str(ex.tinylid_language(h, i)));
+    postMessage({ type: "ready", langs, threads: H + 1 });
+  } else if (m.type === "predict") {
+    const a = ex.tinylid_alloc(m.x.length * 4), o = ex.tinylid_alloc(n * 4);
+    new Float32Array(MEM.buffer, a, m.x.length).set(m.x);
+    const predict = H ? ex.tinylid_predict_parallel : ex.tinylid_predict;
+    const rc = predict(h, a, m.x.length, 16000, 0, o);
+    const probs = new Float32Array(MEM.buffer, o, n).slice();
+    ex.tinylid_dealloc(a, m.x.length * 4); ex.tinylid_dealloc(o, n * 4);
+    postMessage({ type: "probs", id: m.id, probs: rc === 0 ? probs : null });
+  }
+};
+</script>
+<script>
+"use strict";
+// ---------------------------------------------------------------------------
+// v1.3 headless inline ASR page — driven by BubbleAccessibilityService inside a
+// hidden 1x1 WebView. It reuses the exact tinyasr worker scripts of index.html
+// (copied verbatim above) and talks to Kotlin through window.AndroidInlineBridge:
+//   boot -> onAsrReady(threads)
+//   model loaded -> onModelReady(file)
+//   __inlineTranscribe(token, mode) -> onTranscript(token, text) | onError(token, message)
+// The recording is never pushed through JavaScript: the local asset server keeps it
+// in memory at /__pending_audio.wav and this page fetches it (16 kHz mono PCM-16 WAV).
+// ---------------------------------------------------------------------------
+const $id = function (id) { return document.getElementById(id); };
+function dbg(s) { try { var el = $id("s"); if (el) el.textContent = String(s); } catch (e) {} }
+function callBridge(name, a, b) {
+  try {
+    var br = window.AndroidInlineBridge;
+    if (!br) return;
+    if (name === "onTranscript") { if (br.onTranscript) br.onTranscript(a, b); }
+    else if (name === "onError") { if (br.onError) br.onError(a, b); }
+    else if (br[name]) { br[name](a); }
+  } catch (e) {}
+}
+
+const BASE = "../models/";
+// The two models bundled in the APK (same files the main page uses).
+const MODELS = {
+  fa: { file: "fa.tzf", lang: "fa" },
+  en: { file: "en-ru-uk.tzf", lang: "en" }
+};
+async function fetchModelFile(name) {
+  const r = await fetch(name + ".gz", { cache: "no-store" });
+  if (r.ok) return r;
+  const plain = await fetch(name, { cache: "no-store" });
+  if (!plain.ok) throw new Error(name + ": " + plain.status);
+  return plain;
+}
+async function gunzip(buf) {
+  const b = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+  if (b[0] !== 0x1f || b[1] !== 0x8b) return buf;
+  return new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer();
+}
+const get = f => fetch(f, { cache: "no-store" }).then(r => { if (!r.ok) throw new Error(f + ": " + r.status); return r.arrayBuffer(); });
+const pick = name => get(name + "-relaxed.wasm").catch(() => null).then(b => b && WebAssembly.validate(b) ? b : get(name + ".wasm"));
+const threads = self.crossOriginIsolated && typeof SharedArrayBuffer === "function" ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+function engineWorker(id) {
+  const src = URL.createObjectURL(new Blob([$id("threads-src").textContent, $id(id).textContent], { type: "text/javascript" }));
+  const w = new Worker(src);
+  // WebKit still needs the blob after the Worker constructor returns.
+  const release = () => URL.revokeObjectURL(src);
+  w.addEventListener("message", release, { once: true });
+  w.addEventListener("error", release, { once: true });
+  return w;
+}
+
+// ---------------------------------------------------------------- recognition worker
+let worker = null, bootP = null, workerReadyResolve = null;
+const loadWaiters = {};
+const loaded = {}, loading = {};
+let busy = false, curToken = null, committed = [], partialW = [];
+
+function wordsToText(ws) {
+  let s = "";
+  for (const w of ws) {
+    if (!w) continue;
+    if (w.text === "\n" || w.text === "\n\n") { s += w.text; continue; }
+    s += (s && !/\s$/.test(s) && !w.join ? " " : "") + w.text;
+  }
+  return s.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+function finishText(tok, text) {
+  curToken = null; busy = false; committed = []; partialW = [];
+  callBridge("onTranscript", String(tok || ""), String(text == null ? "" : text));
+}
+
+function failCurrent(msg) {
+  if (!curToken && !busy) return;
+  const tok = curToken || "";
+  curToken = null; busy = false; committed = []; partialW = [];
+  dbg("failed: " + msg);
+  callBridge("onError", String(tok), String(msg == null ? "failed" : msg));
+}
+
+function onWorker(ev) {
+  const m = ev.data;
+  if (!m || !m.type) return;
+  if (m.type === "ready") {
+    if (workerReadyResolve) { const r = workerReadyResolve; workerReadyResolve = null; r(); }
+  } else if (m.type === "loaded") {
+    const w = loadWaiters[m.file];
+    if (w) { delete loadWaiters[m.file]; try { w.res(); } catch (e) {} }
+  } else if (m.type === "error") {
+    dbg("worker error: " + m.text);
+    for (const k in loadWaiters) {
+      const w = loadWaiters[k];
+      delete loadWaiters[k];
+      try { w.rej(new Error(String(m.text || "worker error"))); } catch (e) {}
+    }
+    failCurrent(String(m.text || "worker error"));
+  } else if (m.type === "events") {
+    const evs = m.ev || [];
+    for (const e of evs) {
+      if (!e) continue;
+      if (e.type === "commit") { committed.push(...(e.words || [])); partialW = []; }
+      else if (e.type === "replace") { committed = (e.words || []).slice(); partialW = []; }
+      else if (e.type === "partial") { partialW = [].concat(e.open || [], e.tail || []); }
+    }
+  } else if (m.type === "filedone") {
+    const tok = curToken || "";
+    const text = wordsToText(committed.concat(partialW));
+    finishText(tok, text);
+    dbg("done: " + text);
+  }
+}
+
+function boot() {
+  if (bootP) return bootP;
+  bootP = (async () => {
+    dbg("loading engine…");
+    const [wasm, vad, para, mt] = await Promise.all([
+      pick("tinyasr"),
+      fetchModelFile(BASE + "silero_vad.onnx").then(r => r.arrayBuffer()).then(gunzip),
+      fetchModelFile(BASE + "tinypar.tpar").then(r => r.arrayBuffer()).then(gunzip).catch(() => null),
+      threads > 1 ? pick("tinyasr-mt").catch(() => null) : null
+    ]);
+    worker = engineWorker("worker-src");
+    worker.onmessage = onWorker;
+    worker.onerror = () => { failCurrent("worker crashed"); };
+    const readyP = new Promise(res => { workerReadyResolve = res; });
+    worker.postMessage(
+      { type: "init", wasm, vad, para, mt, threads, helper: $id("helper-src").textContent },
+      [wasm, vad].concat(para ? [para] : []).concat(mt ? [mt] : [])
+    );
+    await readyP;
+    dbg("engine ready (" + threads + " thread" + (threads > 1 ? "s" : "") + ")");
+    callBridge("onAsrReady", String(threads));
+  })().catch(e => { bootP = null; throw e; });
+  return bootP;
+}
+
+function getModel(lang) {
+  const M = MODELS[lang] || MODELS.fa;
+  if (loaded[M.file]) return Promise.resolve();
+  if (loading[M.file]) return loading[M.file];
+  loading[M.file] = (async () => {
+    try {
+      dbg("loading model " + M.file + "…");
+      const r = await fetchModelFile(BASE + M.file);
+      const buf = await gunzip(await r.arrayBuffer());
+      await new Promise((res, rej) => {
+        loadWaiters[M.file] = { res, rej };
+        worker.postMessage({ type: "model", file: M.file, buf }, [buf]);
+      });
+      loaded[M.file] = true;
+      dbg("model ready " + M.file);
+      callBridge("onModelReady", M.file);
+    } catch (e) {
+      delete loading[M.file];
+      throw e;
+    }
+  })();
+  return loading[M.file];
+}
+
+// ---------------------------------------------------------------- tinylid (only for mode "auto")
+let lid = null, lidLangs = null, lidBootP = null, lidSeq = 0;
+const lidWait = {};
+function lidBoot() {
+  if (lidBootP) return lidBootP;
+  lidBootP = (async () => {
+    const [wasm, model, mt] = await Promise.all([
+      pick("tinyasr"),
+      fetchModelFile(BASE + "tinylid.bin").then(r => r.arrayBuffer()).then(gunzip),
+      threads > 1 ? pick("tinyasr-mt").catch(() => null) : null
+    ]);
+    lid = engineWorker("lid-src");
+    const rdy = new Promise((res, rej) => {
+      lid.onmessage = ev => {
+        const m = ev.data;
+        if (!m || !m.type) return;
+        if (m.type === "ready") { lidLangs = m.langs; res(); }
+        else if (m.type === "probs") { const w = lidWait[m.id]; delete lidWait[m.id]; if (w) w(m.probs); }
+        else if (m.type === "error") rej(new Error(String(m.text || "lid error")));
+      };
+      lid.onerror = () => rej(new Error("lid worker crashed"));
+    });
+    lid.postMessage(
+      { type: "init", wasm, model, mt, threads, helper: $id("helper-src").textContent },
+      [wasm, model].concat(mt ? [mt] : [])
+    );
+    await rdy;
+    dbg("tinylid ready");
+  })().catch(e => { lidBootP = null; throw e; });
+  return lidBootP;
+}
+function lidPredict(x) {
+  const id = ++lidSeq;
+  return new Promise(res => {
+    lidWait[id] = probs => res(probs || null);
+    lid.postMessage({ type: "predict", id, x }, [x.buffer]);
+  });
+}
+async function detectLang(x) {
+  try {
+    await lidBoot();
+    if (!lid || !lidLangs) return "fa";
+    const n = Math.min(x.length, 30 * 16000);
+    const clip = new Float32Array(x.subarray(0, n));   // copy: x is still needed for the transcription
+    const probs = await lidPredict(clip);
+    if (!probs) return "fa";
+    let best = null;
+    for (let i = 0; i < lidLangs.length; i++) {
+      const l = lidLangs[i];
+      if (l !== "en" && l !== "fa") continue;
+      if (!best || probs[i] > best.p) best = { lang: l, p: probs[i] };
+    }
+    if (best) dbg("tinylid: " + best.lang + " " + Math.round(best.p * 100) + "%");
+    if (best && best.p >= 0.55) return best.lang;
+  } catch (e) {
+    dbg("tinylid failed: " + e);
+  }
+  return "fa";
+}
+
+// ---------------------------------------------------------------- WAV → Float32 (16 kHz mono)
+function parseWavPcm16(buf) {
+  const dv = new DataView(buf);
+  if (dv.byteLength < 44) throw new Error("wav too short");
+  const tag = (o) => String.fromCharCode(dv.getUint8(o), dv.getUint8(o + 1), dv.getUint8(o + 2), dv.getUint8(o + 3));
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") throw new Error("not a wav");
+  let off = 12, dataOff = -1, dataLen = 0, sampleRate = 16000, channels = 1;
+  while (off + 8 <= dv.byteLength) {
+    const id = tag(off);
+    const len = dv.getUint32(off + 4, true);
+    if (id === "fmt ") {
+      channels = dv.getUint16(off + 10, true) || 1;
+      sampleRate = dv.getUint32(off + 12, true) || 16000;
+    } else if (id === "data") {
+      dataOff = off + 8;
+      dataLen = Math.min(len, dv.byteLength - dataOff);
+      break;
+    }
+    off += 8 + len + (len % 2);
+  }
+  if (dataOff < 0) throw new Error("wav has no data chunk");
+  const frames = Math.floor(dataLen / (2 * channels));
+  const out = new Float32Array(frames);
+  if (channels === 1) {
+    for (let i = 0; i < frames; i++) out[i] = dv.getInt16(dataOff + i * 2, true) / 32768;
+  } else {
+    for (let i = 0; i < frames; i++) {
+      let s = 0;
+      for (let c = 0; c < channels; c++) s += dv.getInt16(dataOff + (i * channels + c) * 2, true);
+      out[i] = s / (32768 * channels);
+    }
+  }
+  return { samples: out, sampleRate };
+}
+function resample(x, fromRate, toRate) {
+  const ratio = fromRate / toRate;
+  const n = Math.floor(x.length / ratio);
+  const out = new Float32Array(n);
+  for (let i = 0; i < n; i++) {
+    const p = i * ratio, k = Math.floor(p), f = p - k;
+    const a = x[k], b = k + 1 < x.length ? x[k + 1] : a;
+    out[i] = a + (b - a) * f;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- native entry point
+window.__inlineTranscribe = async function (token, mode) {
+  const tok = String(token == null ? "" : token);
+  if (busy) { callBridge("onError", tok, "busy"); return; }
+  busy = true; curToken = tok; committed = []; partialW = [];
+  try {
+    await boot();
+    dbg("fetching recording…");
+    const resp = await fetch("../__pending_audio.wav?t=" + encodeURIComponent(tok), { cache: "no-store" });
+    if (!resp.ok) throw new Error("audio " + resp.status);
+    const wav = parseWavPcm16(await resp.arrayBuffer());
+    let x = wav.samples;
+    if (wav.sampleRate !== 16000) x = resample(x, wav.sampleRate, 16000);
+    if (x.length < 2400) { finishText(tok, ""); return; }     // < 0.15 s: nothing to hear
+    let lang = "fa";
+    if (mode === "en") lang = "en";
+    else if (mode === "auto") lang = await detectLang(x);
+    else lang = "fa";
+    const M = MODELS[lang] || MODELS.fa;
+    dbg("loading model for " + lang + "…");
+    await getModel(lang);
+    dbg("transcribing " + (x.length / 16000).toFixed(1) + "s (" + lang + ")…");
+    worker.postMessage({ type: "file", file: M.file, x: x, lang: M.lang }, [x.buffer]);
+  } catch (e) {
+    dbg("failed: " + e);
+    failCurrent(String((e && e.message) || e));
+  }
+};
+
+// ---------------------------------------------------------------- start-up / pre-warm
+(async () => {
+  try {
+    let m = "fa";
+    try {
+      const q = new URLSearchParams(location.search).get("mode");
+      if (q === "fa" || q === "en" || q === "auto") m = q;
+    } catch (e) {}
+    await boot();
+    await getModel(m === "en" ? "en" : "fa");
+    if (m === "auto") { try { lidBoot(); } catch (e) {} }
+  } catch (e) {
+    dbg("boot failed: " + e);
+    callBridge("onError", "", String((e && e.message) || e));
+  }
+})();
+</script>
+</body>
+</html>

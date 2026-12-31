@@ -9,6 +9,7 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="true" />
@@ -44,6 +45,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating voice shortcut bubble" />
         </service>
+
+        <!-- v1.3: microphone foreground service for the in-place floating recording bar. It is started
+             when the user taps the smart bubble and stops itself when the clip is delivered. -->
+        <service
+            android:name=".DictationMicService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
 
         <!-- v1.2 smart bubble: appears only while an editable text field is focused / keyboard is open.
              Bound by the system through the BIND_ACCESSIBILITY_SERVICE permission; the user turns it
