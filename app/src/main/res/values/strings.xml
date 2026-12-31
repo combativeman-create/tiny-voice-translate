@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">گفتار و ترجمه آفلاین</string>
+    <string name="tab_asr">گفتار به متن</string>
+    <string name="tab_translate">ترجمه</string>
+</resources>

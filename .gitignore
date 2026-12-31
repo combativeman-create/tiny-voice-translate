@@ -1,0 +1,12 @@
+.gradle/
+build/
+local.properties
+app/build/
+*.iml
+.idea/
+.DS_Store
+
+# Fetched by scripts/fetch-assets.sh inside GitHub Actions (never committed)
+app/src/main/assets/www/models/
+app/src/main/assets/www/asr/*.wasm
+app/src/main/assets/www/translate/*.wasm

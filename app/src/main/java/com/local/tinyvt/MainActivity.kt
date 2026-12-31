@@ -1,0 +1,477 @@
+package com.local.tinyvt
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.content.res.AssetFileDescriptor
+import android.content.res.AssetManager
+import android.graphics.Color
+import android.os.Bundle
+import android.view.View
+import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.TextView
+import android.widget.Toast
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.net.URLDecoder
+
+/**
+ * Single-screen app with two bottom tabs:
+ *   1) «گفتار به متن»  -> tinyasr (WebAssembly)  -> http://127.0.0.1:<port>/asr/
+ *   2) «ترجمه»        -> tinytranslate (WebAssembly) -> http://127.0.0.1:<port>/translate/
+ *
+ * Everything (engines + Persian/English models) is packed inside the APK
+ * assets and served by a small local HTTP server on the loopback interface,
+ * so the app works completely offline (airplane mode). The server sends the
+ * COOP/COEP headers WebAssembly threads need and the proper MIME types.
+ */
+class MainActivity : Activity() {
+
+    private lateinit var asrWeb: WebView
+    private lateinit var translateWeb: WebView
+    private lateinit var tabAsr: TextView
+    private lateinit var tabTranslate: TextView
+
+    private var server: AssetServer? = null
+    private var port: Int = 0
+
+    private var translateLoaded = false
+    private var translateReady = false
+
+    @Volatile
+    private var pendingTranslateText: String? = null
+    private var pendingAudioRequest: PermissionRequest? = null
+
+    private val activeColor = Color.parseColor("#2F6FDE")
+    private val inactiveColor = Color.parseColor("#6B6B66")
+    private val activeTabBg = Color.parseColor("#E8EFFC")
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        asrWeb = findViewById(R.id.asrWebView)
+        translateWeb = findViewById(R.id.translateWebView)
+        tabAsr = findViewById(R.id.tabAsr)
+        tabTranslate = findViewById(R.id.tabTranslate)
+
+        val srv = AssetServer(assets, "www")
+        try {
+            port = srv.start()
+        } catch (e: IOException) {
+            Toast.makeText(this, "راه‌اندازی سرور محلی ممکن نشد", Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        server = srv
+
+        setupWebView(asrWeb)
+        setupWebView(translateWeb)
+        asrWeb.addJavascriptInterface(Bridge(), "AndroidBridge")
+        translateWeb.addJavascriptInterface(Bridge(), "AndroidBridge")
+
+        tabAsr.setOnClickListener { showTab(0) }
+        tabTranslate.setOnClickListener { showTab(1) }
+
+        asrWeb.loadUrl("http://127.0.0.1:$port/asr/")
+        showTab(0)
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    private fun setupWebView(wv: WebView) {
+        val s = wv.settings
+        s.javaScriptEnabled = true
+        s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.allowFileAccess = false
+        s.allowContentAccess = false
+        s.mediaPlaybackRequiresUserGesture = false
+        s.javaScriptCanOpenWindowsAutomatically = false
+        s.cacheMode = WebSettings.LOAD_NO_CACHE
+        wv.setBackgroundColor(Color.parseColor("#F6F6F4"))
+        wv.webViewClient = WebViewClient()
+        wv.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                handleWebPermission(request)
+            }
+        }
+    }
+
+    /** getUserMedia() from the page asks for RESOURCE_AUDIO_CAPTURE here. */
+    private fun handleWebPermission(request: PermissionRequest) {
+        val host = request.origin?.host ?: ""
+        val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+        if (host != "127.0.0.1" || !wantsAudio) {
+            request.deny()
+            return
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            request.grant(request.resources)
+        } else {
+            pendingAudioRequest?.deny()
+            pendingAudioRequest = request
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_AUDIO)
+        }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_AUDIO) return
+        val req = pendingAudioRequest
+        pendingAudioRequest = null
+        if (req != null) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {
+                req.grant(req.resources)
+            } else {
+                req.deny()
+                Toast.makeText(this, "برای ضبط صدا، دسترسی میکروفون لازم است", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showTab(index: Int) {
+        val translate = index == 1
+        asrWeb.visibility = if (translate) View.GONE else View.VISIBLE
+        translateWeb.visibility = if (translate) View.VISIBLE else View.GONE
+        tabAsr.setTextColor(if (translate) inactiveColor else activeColor)
+        tabTranslate.setTextColor(if (translate) activeColor else inactiveColor)
+        tabAsr.setBackgroundColor(if (translate) Color.TRANSPARENT else activeTabBg)
+        tabTranslate.setBackgroundColor(if (translate) activeTabBg else Color.TRANSPARENT)
+        if (translate && !translateLoaded) {
+            translateLoaded = true
+            translateWeb.loadUrl("http://127.0.0.1:$port/translate/")
+        }
+        if (translate) translateWeb.requestFocus() else asrWeb.requestFocus()
+    }
+
+    private fun deliverPendingText() {
+        val text = pendingTranslateText ?: return
+        if (!translateReady) return
+        val js = "if (window.__tinyvtSetText) { window.__tinyvtSetText(${JSONObject.quote(text)}); }"
+        translateWeb.evaluateJavascript(js, null)
+    }
+
+    private fun switchToTranslate(text: String) {
+        pendingTranslateText = text
+        showTab(1)
+        deliverPendingText()
+    }
+
+    /** Methods exposed to the local pages as window.AndroidBridge */
+    inner class Bridge {
+
+        @JavascriptInterface
+        fun openTranslate(text: String?) {
+            val t = text ?: return
+            if (t.isBlank()) return
+            runOnUiThread { switchToTranslate(t) }
+        }
+
+        @JavascriptInterface
+        fun clearPendingText() {
+            pendingTranslateText = null
+        }
+
+        @JavascriptInterface
+        fun copyText(text: String?) {
+            val t = text ?: return
+            runOnUiThread {
+                try {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("tinyvt", t))
+                } catch (e: Exception) {
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun pageReady() {
+            runOnUiThread {
+                translateReady = true
+                deliverPendingText()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        if (translateWeb.visibility == View.VISIBLE) {
+            showTab(0)
+        } else {
+            super.onBackPressed()
+        }
+    }
+
+    override fun onDestroy() {
+        try {
+            server?.stop()
+        } catch (e: Exception) {
+        }
+        try {
+            asrWeb.destroy()
+        } catch (e: Exception) {
+        }
+        try {
+            translateWeb.destroy()
+        } catch (e: Exception) {
+        }
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val REQUEST_AUDIO = 1001
+    }
+}
+
+/**
+ * Tiny static HTTP server over the APK assets on 127.0.0.1 (random free port).
+ * One thread per connection; GET/HEAD only; no directory listing; no path
+ * traversal. Every response carries the cross-origin-isolation headers.
+ */
+private class AssetServer(private val assets: AssetManager, private val rootDir: String) {
+
+    private var serverSocket: ServerSocket? = null
+
+    @Volatile
+    private var running = false
+
+    fun start(): Int {
+        val ss = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
+        serverSocket = ss
+        running = true
+        val t = Thread {
+            while (running) {
+                try {
+                    val client = ss.accept()
+                    val worker = Thread { handleClient(client) }
+                    worker.isDaemon = true
+                    worker.start()
+                } catch (e: IOException) {
+                    if (!running) break
+                }
+            }
+        }
+        t.isDaemon = true
+        t.name = "AssetServer"
+        t.start()
+        return ss.localPort
+    }
+
+    fun stop() {
+        running = false
+        try {
+            serverSocket?.close()
+        } catch (e: IOException) {
+        }
+    }
+
+    private fun handleClient(client: Socket) {
+        try {
+            client.soTimeout = 20000
+            val input = BufferedInputStream(client.getInputStream())
+            val out = BufferedOutputStream(client.getOutputStream())
+
+            val headerText = readHeader(input)
+            if (headerText == null) {
+                safeClose(client)
+                return
+            }
+            val lines = headerText.split("\r\n")
+            val parts = lines[0].split(" ")
+            if (parts.size < 2) {
+                sendText(out, 400, "Bad Request", "bad request")
+                safeClose(client)
+                return
+            }
+            val method = parts[0].uppercase()
+            var target = parts[1]
+            val qIdx = target.indexOf('?')
+            if (qIdx >= 0) target = target.substring(0, qIdx)
+
+            if (method != "GET" && method != "HEAD") {
+                sendText(out, 405, "Method Not Allowed", "method not allowed")
+                safeClose(client)
+                return
+            }
+            val isHead = method == "HEAD"
+
+            if (target == "/" || target == "/asr" || target == "/translate") {
+                val location = if (target == "/asr") "/asr/" else if (target == "/translate") "/translate/" else "/asr/"
+                sendRedirect(out, location)
+                safeClose(client)
+                return
+            }
+
+            val path = normalizePath(target)
+            if (path == null) {
+                sendText(out, 400, "Bad Request", "bad path")
+                safeClose(client)
+                return
+            }
+
+            val assetPath = if (path.endsWith("/")) rootDir + path + "index.html" else rootDir + path
+            serveAsset(out, assetPath, isHead)
+            safeClose(client)
+        } catch (e: Exception) {
+            safeClose(client)
+        }
+    }
+
+    private fun normalizePath(raw: String): String? {
+        val decoded = try {
+            URLDecoder.decode(raw, "UTF-8")
+        } catch (e: Exception) {
+            return null
+        }
+        if (!decoded.startsWith("/")) return null
+        val clean = ArrayList<String>()
+        for (seg in decoded.split("/")) {
+            when (seg) {
+                "", "." -> {}
+                ".." -> return null
+                else -> {
+                    if (seg.contains('\\') || seg.contains('\u0000')) return null
+                    clean.add(seg)
+                }
+            }
+        }
+        if (clean.isEmpty()) return "/"
+        val joined = clean.joinToString("/")
+        return if (decoded.endsWith("/")) "/$joined/" else "/$joined"
+    }
+
+    private fun serveAsset(out: BufferedOutputStream, assetPath: String, isHead: Boolean) {
+        var fd: AssetFileDescriptor? = null
+        var stream: InputStream? = null
+        var length = -1L
+        try {
+            val f = assets.openFd(assetPath)
+            fd = f
+            length = f.length
+            stream = f.createInputStream()
+        } catch (e: IOException) {
+            try {
+                stream = assets.open(assetPath)
+            } catch (e2: IOException) {
+                sendText(out, 404, "Not Found", "not found")
+                return
+            }
+        }
+        try {
+            val sb = StringBuilder()
+            sb.append("HTTP/1.1 200 OK\r\n")
+            sb.append("Content-Type: ").append(mimeType(assetPath)).append("\r\n")
+            if (length >= 0) sb.append("Content-Length: ").append(length).append("\r\n")
+            sb.append("Cross-Origin-Opener-Policy: same-origin\r\n")
+            sb.append("Cross-Origin-Embedder-Policy: require-corp\r\n")
+            sb.append("Cross-Origin-Resource-Policy: same-origin\r\n")
+            sb.append("Cache-Control: no-store\r\n")
+            sb.append("Connection: close\r\n")
+            sb.append("\r\n")
+            out.write(sb.toString().toByteArray(Charsets.US_ASCII))
+            val s = stream
+            if (!isHead && s != null) {
+                val buf = ByteArray(64 * 1024)
+                while (true) {
+                    val n = s.read(buf)
+                    if (n < 0) break
+                    out.write(buf, 0, n)
+                }
+            }
+            out.flush()
+        } finally {
+            try {
+                stream?.close()
+            } catch (e: IOException) {
+            }
+            try {
+                fd?.close()
+            } catch (e: IOException) {
+            }
+        }
+    }
+
+    private fun readHeader(input: InputStream): String? {
+        val buf = ByteArrayOutputStream()
+        var state = 0
+        while (buf.size() < 32768) {
+            val b = input.read()
+            if (b < 0) return null
+            buf.write(b)
+            if (b == 13 && (state == 0 || state == 2)) {
+                state++
+            } else if (b == 10 && (state == 1 || state == 3)) {
+                state++
+                if (state == 4) return buf.toString("ISO-8859-1")
+            } else {
+                state = 0
+            }
+        }
+        return null
+    }
+
+    private fun sendText(out: BufferedOutputStream, code: Int, reason: String, body: String) {
+        val bytes = body.toByteArray(Charsets.UTF_8)
+        val head = "HTTP/1.1 $code $reason\r\n" +
+                "Content-Type: text/plain; charset=utf-8\r\n" +
+                "Content-Length: ${bytes.size}\r\n" +
+                "Connection: close\r\n\r\n"
+        out.write(head.toByteArray(Charsets.US_ASCII))
+        out.write(bytes)
+        out.flush()
+    }
+
+    private fun sendRedirect(out: BufferedOutputStream, location: String) {
+        val head = "HTTP/1.1 302 Found\r\n" +
+                "Location: $location\r\n" +
+                "Content-Length: 0\r\n" +
+                "Connection: close\r\n\r\n"
+        out.write(head.toByteArray(Charsets.US_ASCII))
+        out.flush()
+    }
+
+    private fun mimeType(path: String): String {
+        val p = path.lowercase()
+        return when {
+            p.endsWith(".html") || p.endsWith(".htm") -> "text/html; charset=utf-8"
+            p.endsWith(".js") || p.endsWith(".mjs") -> "text/javascript; charset=utf-8"
+            p.endsWith(".css") -> "text/css; charset=utf-8"
+            p.endsWith(".json") -> "application/json; charset=utf-8"
+            p.endsWith(".wasm") -> "application/wasm"
+            p.endsWith(".gz") -> "application/gzip"
+            p.endsWith(".svg") -> "image/svg+xml"
+            p.endsWith(".png") -> "image/png"
+            p.endsWith(".ico") -> "image/x-icon"
+            p.endsWith(".txt") -> "text/plain; charset=utf-8"
+            else -> "application/octet-stream"
+        }
+    }
+
+    private fun safeClose(client: Socket) {
+        try {
+            client.close()
+        } catch (e: IOException) {
+        }
+    }
+}
