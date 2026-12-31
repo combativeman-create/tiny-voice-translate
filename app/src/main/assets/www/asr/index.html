@@ -5,54 +5,72 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>گفتار به متن</title>
 <style>
+/* v1.1 palette, sampled from the user's dark navy + cyan-teal screenshot */
 :root {
-  --bg: #f6f6f4; --surface: #ffffff; --text: #1c1c1a; --muted: #6b6b66; --faint: #a3a39d; --line: #e4e3df;
-  --accent: #2f6fde; --live: #c23b2b; --hl: #fff1b8;
-}
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #151514; --surface: #1e1e1c; --text: #ececea; --muted: #a3a39d; --faint: #6b6b66; --line: #2e2e2b;
-          --accent: #6b9cf0; --live: #e06a5b; --hl: #4a4220; }
+  --bg: #101825; --surface: #202938; --input: #111828; --text: #E2E8F0; --muted: #98A0B0; --faint: #6C7789;
+  --line: #394050; --accent: #0891B2; --accent-bright: #21D4ED; --live: #DC2626; --hl: #0E3A47;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
-h1 { font-size: 20px; font-weight: 600; margin: 0 0 2px; }
-a { color: var(--accent); }
+html { color-scheme: dark; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; -webkit-text-size-adjust: 100%; }
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 8px; }
+main { max-width: 860px; margin: 0 auto; padding: 20px 14px 64px; }
+h1 { font-size: 24px; font-weight: 700; letter-spacing: -.3px; margin: 0 0 4px; color: var(--accent-bright); }
+a { color: var(--accent-bright); }
 .sub { color: var(--muted); font-size: 13px; }
-.bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 18px 0 12px; }
-button, select, label.file { max-width: 100%; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; }
+.hint { color: var(--muted); font-size: 12px; margin: 8px 2px 0; min-height: 18px; line-height: 1.6; }
+.lang-pills { display: flex; gap: 8px; margin: 16px 0 2px; }
+.lang-pills button { flex: 1 1 0; padding: 11px 6px; font-size: 14px; font-weight: 700; border-radius: 12px;
+  background: var(--input); color: var(--muted); border: 1px solid var(--line); }
+.lang-pills button.active { background: var(--accent); border-color: var(--accent-bright); color: #fff; box-shadow: 0 0 0 1px rgba(33,212,237,.35); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 14px 0 8px; }
+button, select, label.file { max-width: 100%; font: inherit; color: var(--text); background: var(--input); border: 1px solid var(--line); border-radius: 10px; padding: 9px 12px; }
+option { background: var(--input); color: var(--text); }
 button, label.file { cursor: pointer; }
-button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 700; }
 button.on { background: var(--live); border-color: var(--live); color: #fff; }
-button:disabled, select:disabled { opacity: .5; cursor: default; }
+button:disabled, select:disabled { opacity: .45; cursor: default; }
+button:active:not(:disabled) { filter: brightness(1.15); }
 label.file input { display: none; }
 #status { color: var(--muted); font-size: 13px; min-height: 20px; margin: 8px 0; }
 #lid { color: var(--muted); font-size: 12px; margin: -4px 0 8px; font-variant-numeric: tabular-nums; }
-#player { width: 100%; margin: 8px 0; display: none; max-height: 360px; border-radius: 8px; }
-#dl { position: sticky; top: 0; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
-#out { unicode-bidi: plaintext; text-align: start; /* Persian lines right-to-left, each line by its own text */ background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; min-height: 200px;
-       max-height: 60vh; overflow-y: auto; font-size: 17px; line-height: 1.6; white-space: pre-wrap; }
+#player { width: 100%; margin: 8px 0; display: none; max-height: 360px; border-radius: 10px; }
+#dl { position: sticky; top: 0; z-index: 5; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
+#out { unicode-bidi: plaintext; text-align: start; /* Persian lines right-to-left, each line by its own text */ background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-height: 200px;
+       max-height: 60vh; overflow-y: auto; font-size: 17px; line-height: 1.7; white-space: pre-wrap; }
 .tail { color: var(--muted); }
 .w.click { cursor: pointer; border-radius: 3px; }
 .w.now { background: var(--hl); }
 .empty { color: var(--faint); font-size: 15px; }
-progress { width: 160px; height: 8px; vertical-align: middle; }
+progress { width: 160px; height: 8px; vertical-align: middle; accent-color: var(--accent-bright); }
+progress::-webkit-progress-bar { background: var(--input); border-radius: 6px; }
+progress::-webkit-progress-value { background: linear-gradient(90deg, var(--accent), var(--accent-bright)); border-radius: 6px; }
 
 /* --- Persian offline app additions --- */
-body { -webkit-text-size-adjust: 100%; }
-#toTranslate { display: block; width: 100%; margin: 0 0 10px; padding: 11px 12px; font-size: 15px; font-weight: 600; border-radius: 10px; }
+#toTranslate { display: block; width: 100%; margin: 4px 0 10px; padding: 12px; font-size: 15px; font-weight: 700; border-radius: 12px; }
 #toTranslate:disabled { opacity: .45; }
-.bar { gap: 8px; }
+#model, #lang { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>گفتار به متن</h1>
   <div class="sub">تشخیص گفتار آفلاین روی دستگاه شما (WebAssembly) — tinyasr؛ هیچ صدایی از گوشی خارج نمی‌شود.</div>
+
+  <div class="lang-pills" id="langPills" role="radiogroup" aria-label="زبان تشخیص گفتار">
+    <button type="button" data-mode="fa" class="active" aria-pressed="true" disabled>فارسی</button>
+    <button type="button" data-mode="en" aria-pressed="false" disabled>انگلیسی</button>
+    <button type="button" data-mode="auto" aria-pressed="false" disabled>تشخیص خودکار</button>
+  </div>
+  <div class="hint" id="modeHint">حالت فارسی (پیش‌فرض): مدل fa.tzf — فارسی همراه با انگلیسیِ میانی، بدون تشخیص خودکار زبان.</div>
+  <!-- the old selects stay hidden as internal state (setMode writes to them); the pills above are the UI -->
+  <select id="model" hidden aria-hidden="true"></select>
+  <select id="lang" hidden aria-hidden="true"></select>
+
   <div class="bar">
     <button id="mic" class="primary" disabled>● ضبط</button>
-    <select id="model" disabled></select>
-    <select id="lang" disabled></select>
     <label class="file" id="filebtn">انتخاب فایل صوتی…<input type="file" id="file" accept="audio/*,video/*" disabled></label>
     <button id="clear" disabled>پاک کردن</button>
     <button id="save" hidden>ذخیره صدا</button>
@@ -310,10 +328,10 @@ const NAMES = { en: "انگلیسی", ru: "Русский", uk: "Українс�
 const MODEL_OF = { en: 0, fa: 1 };
 // tinylid runs once the speech heard so far (pauses not counted) is this long; its top language counts when this sure.
 // Later checks hear more and can still correct an earlier verdict (a short window is often unsure or wrong).
-const LID_AT = [[1, 0.85], [2, 0.75], [5, 0.6], [10, 0.6], [20, 0.6]];
+const LID_AT = [[1.5, 0.9], [3, 0.85], [6, 0.75], [12, 0.7], [20, 0.6]];
 // An unsure answer (at Stop, or for a file) replaces the current / remembered language only from this probability: on 949 unsure clips
 // (0.7-2.5 s of en / ru / uk speech) the top language was right in 15-34% below it, in 51-55% above
-const LID_MOVE = 0.4;
+const LID_MOVE = 0.55;
 // a model's code as shown: the language's own name, and for a variant ("uz-Cyrl", "uz-Latin-Russian") its label: the
 // browser's script / region names when it knows each subtag ("Cyrillic"), else the subtags capitalized, joined by ", "
 // ("Latin, Russian"); an app first looks up its own string Language<Subtags> (LanguageUzLatinRussian)
@@ -356,9 +374,43 @@ function savedLang() {
 function lastLang() {
   const l = savedLang();
   const ui = (navigator.language || "en").slice(0, 2);
-  return l || (ui in MODEL_OF ? ui : "en");
+  return l || (ui === "en" ? "en" : "fa");
 }
 function saveLang(l) { try { localStorage.setItem("tinyasr.lang", l); } catch {} }
+
+// ---- explicit language mode: Persian (default) | English | auto-detect ----
+// v1.1: the app opens in explicit Persian mode. Auto-LID stays available as a third choice, but it is
+// no longer the default: on short phrases tinylid can flip fa<->en and load the wrong model.
+let mode = "fa";
+let lidStarted = false;
+const MODE_KEY = "tinyvt.mode";
+const MODE_LABEL = { fa: "فارسی", en: "انگلیسی", auto: "تشخیص خودکار" };
+const MODE_HINT = {
+  fa: "حالت فارسی (پیش‌فرض): مدل fa.tzf — فارسی همراه با انگلیسیِ میانی، بدون تشخیص خودکار زبان.",
+  en: "حالت انگلیسی: مدل en-ru-uk.tzf — بدون تشخیص خودکار زبان.",
+  auto: "تشخیص خودکار با tinylid: برای جمله‌های کوتاه ممکن است زبان را اشتباه تشخیص دهد؛ اگر پیش آمد، فارسی یا انگلیسی را دستی انتخاب کنید."
+};
+function setMode(m, save = true) {
+  if (!(m === "fa" || m === "en" || m === "auto")) m = "fa";
+  mode = m;
+  $("model").value = m === "auto" ? "auto" : (m === "fa" ? "1" : "0");
+  fillLangs();
+  if (m !== "auto") $("lang").value = m;
+  document.querySelectorAll("#langPills button").forEach(b => {
+    const on = b.dataset.mode === m;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", on ? "true" : "false");
+  });
+  $("modeHint").textContent = MODE_HINT[m];
+  if (m === "auto") ensureLid();
+  if (save) try { localStorage.setItem(MODE_KEY, m); } catch {}
+  if (ready && !recording) status(`آماده است — حالت: ${MODE_LABEL[m]}؛ همه‌چیز آفلاین است.`);
+}
+function ensureLid() {
+  if (lidStarted) return;
+  lidStarted = true;
+  lidBoot().catch(err => { lidStarted = false; console.warn("tinylid:", err); });
+}
 
 let worker, recording = null, recAudio = [], fileMode = false, ready = false;
 let paras = [[]], frozen = [], openW = [], tail = [];  // frozen words, per recording (paragraph)
@@ -391,11 +443,11 @@ function engineWorker(id) {
   return w;
 }
 async function boot() {
-  $("model").insertAdjacentHTML("beforeend", `<option value="auto">Auto-detect language</option>`);
+  $("model").insertAdjacentHTML("beforeend", `<option value="auto">تشخیص خودکار</option>`);
   for (const [i, M] of MODELS.entries()) $("model").insertAdjacentHTML("beforeend", `<option value="${i}">${esc(M.name)}</option>`);
-  $("model").value = "auto";
-  fillLangs();
-  lidBoot().catch(err => console.warn("tinylid:", err));
+  let initial = "fa";
+  try { const s = localStorage.getItem(MODE_KEY); if (s === "fa" || s === "en" || s === "auto") initial = s; } catch {}
+  setMode(initial, false);
   const [wasm, vad, para, mt] = await Promise.all([
     pick("tinyasr"),
     fetchModelFile(BASE + "silero_vad.onnx").then(r => r.arrayBuffer()).then(gunzip),
@@ -469,7 +521,8 @@ function onWorker(ev) {
   const m = ev.data;
   if (m.type === "ready") {
     ready = true; ["mic", "model", "lang", "clear", "file"].forEach(id => $(id).disabled = false);
-    status(`آماده است${m.threads > 1 ? ` (${m.threads} رشته پردازش)` : ""}. مدل‌های گفتار همراه برنامه‌اند و همه‌چیز آفلاین کار می‌کند.`);
+    document.querySelectorAll("#langPills button").forEach(b => b.disabled = false);
+    status(`آماده است${m.threads > 1 ? ` (${m.threads} رشته پردازش)` : ""} — حالت: ${MODE_LABEL[mode]}؛ همه‌چیز آفلاین است.`);
   } else if (m.type === "loaded") {
     loaded[m.file] = true; $("dl").hidden = true; loading[m.file].done();
   } else if (m.type === "error") {
@@ -491,12 +544,17 @@ function onWorker(ev) {
     busy(false);
   }
 }
-function busy(b) { ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b); }
+function busy(b) {
+  ["mic", "model", "lang", "file"].forEach(id => $(id).disabled = b);
+  document.querySelectorAll("#langPills button").forEach(el => el.disabled = b);
+}
 // the language to recognize in: always one (picked by hand, or the last one tinylid was sure of)
 const theLang = () => auto() ? lastLang() : $("lang").value;
 
 // ---- language auto-detect (tinylid) ----
 let lid = null, lidLangs = null, lidSeq = 0;
+let lidReadyResolve = null;
+const lidReady = new Promise(r => { lidReadyResolve = r; });
 const lidWait = {};
 // the relaxed-SIMD build where the browser has it (the same results, faster), else the plain one
 const pick = name => get(name + "-relaxed.wasm").catch(() => null).then(b => b && WebAssembly.validate(b) ? b : get(name + ".wasm"));
@@ -510,7 +568,7 @@ async function lidBoot() {
   lid = engineWorker("lid-src");
   lid.onmessage = ev => {
     const m = ev.data;
-    if (m.type === "ready") lidLangs = m.langs;
+    if (m.type === "ready") { lidLangs = m.langs; if (lidReadyResolve) { lidReadyResolve(); lidReadyResolve = null; } }
     else if (m.type === "probs") { lidWait[m.id]?.(m.probs); delete lidWait[m.id]; }
   };
   lid.postMessage({ type: "init", wasm, model, mt, threads, helper: $("helper-src").textContent }, [wasm, model].concat(mt ? [mt] : []));
@@ -553,6 +611,7 @@ function speechOnly(a) {
 async function verdict(x, sec, minP) {
   const sp = speechOnly(x);
   if (sp.length < sec * 16000) return undefined;
+  if (!lid || !lidLangs) await Promise.race([lidReady, new Promise(r => setTimeout(r, 4000))]);
   const r = await detect(sp.slice(0, sec * 16000));
   if (r) showLid(r, sec, minP);
   if (r) r.sure = r.p >= minP && r.lang !== "other";
@@ -569,6 +628,11 @@ function showLid(r, sec, minP) {
 
 
 $("model").onchange = fillLangs;
+// the three big language pills at the top: فارسی (default) | انگلیسی | تشخیص خودکار
+document.querySelectorAll("#langPills button").forEach(b => b.onclick = () => {
+  if (recording) { status("در حال شنیدن… برای عوض کردن زبان، اول ضبط را متوقف کنید."); return; }
+  setMode(b.dataset.mode);
+});
 $("mic").onclick = async () => {
   if (recording) { stopMic(); return; }
   fileMode = false; $("player").style.display = "none"; $("save").hidden = true;
@@ -630,7 +694,7 @@ function autoStep(rec) {
       if (recording?.rec === rec) status(`در حال شنیدن… ${esc(langName(r.lang))} (تشخیص داده شد، ${Math.round(100 * r.p)}٪)`);
       return;
     }
-    if (rec.confirmed && r.p < 0.8) return;  // a confirmed language moves only on a clearly surer answer (no ru/uk flip-flop)
+    if (rec.confirmed && r.p < 0.85) return;  // a confirmed language moves only on a clearly surer answer (v1.1: no fa/en flip-flop)
     saveLang(r.lang); rec.confirmed = true;
     switchTo(rec, r);
   });
@@ -642,7 +706,7 @@ async function finalCheck(rec) {
   let k = 0; for (const c of recAudio) { x.set(c, k); k += c.length; }
   const sec = speechOnly(x).length / 16000;
   if (sec < 0.5 || sec > 30) return;  // long recordings: the checks while recording decided (or the language stays)
-  const r = await verdict(x, sec, 0.6);
+  const r = await verdict(x, sec, 0.7);
   if (!r) return;
   if (r.sure) {
     if (!(r.lang in MODEL_OF)) return;

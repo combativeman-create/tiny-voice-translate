@@ -1,11 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="bg">#F6F6F4</color>
-    <color name="surface">#FFFFFF</color>
-    <color name="line">#E4E3DF</color>
-    <color name="accent">#2F6FDE</color>
-    <color name="text_primary">#1C1C1A</color>
-    <color name="text_muted">#6B6B66</color>
-    <color name="tab_active_bg">#E8EFFC</color>
-    <color name="ic_launcher_background">#2F6FDE</color>
+    <!-- Palette sampled from the user's dark navy + cyan-teal screenshot -->
+    <color name="bg">#101825</color>
+    <color name="surface">#202938</color>
+    <color name="surface_alt">#111828</color>
+    <color name="line">#394050</color>
+    <color name="accent">#0891B2</color>
+    <color name="accent_bright">#21D4ED</color>
+    <color name="text_primary">#E2E8F0</color>
+    <color name="text_muted">#98A0B0</color>
+    <color name="tab_active_bg">#0891B2</color>
+    <color name="ic_launcher_background">#101825</color>
 </resources>

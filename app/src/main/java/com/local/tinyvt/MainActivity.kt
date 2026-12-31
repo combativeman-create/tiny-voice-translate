@@ -6,11 +6,16 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.content.res.AssetFileDescriptor
 import android.content.res.AssetManager
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
@@ -47,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var translateWeb: WebView
     private lateinit var tabAsr: TextView
     private lateinit var tabTranslate: TextView
+    private lateinit var bubbleToggle: TextView
 
     private var server: AssetServer? = null
     private var port: Int = 0
@@ -58,9 +64,14 @@ class MainActivity : Activity() {
     private var pendingTranslateText: String? = null
     private var pendingAudioRequest: PermissionRequest? = null
 
-    private val activeColor = Color.parseColor("#2F6FDE")
-    private val inactiveColor = Color.parseColor("#6B6B66")
-    private val activeTabBg = Color.parseColor("#E8EFFC")
+    private val activeColor = Color.parseColor("#FFFFFF")
+    private val inactiveColor = Color.parseColor("#98A0B0")
+    private val chipIdleColor = Color.parseColor("#21D4ED")
+    private val pageBgColor = Color.parseColor("#101825")
+
+    private val bubblePrefs: SharedPreferences by lazy {
+        getSharedPreferences(FloatingBubbleService.PREFS_NAME, MODE_PRIVATE)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -70,6 +81,10 @@ class MainActivity : Activity() {
         translateWeb = findViewById(R.id.translateWebView)
         tabAsr = findViewById(R.id.tabAsr)
         tabTranslate = findViewById(R.id.tabTranslate)
+        bubbleToggle = findViewById(R.id.bubbleToggle)
+
+        bubbleToggle.setOnClickListener { toggleBubble() }
+        updateBubbleUi()
 
         val srv = AssetServer(assets, "www")
         try {
@@ -91,6 +106,103 @@ class MainActivity : Activity() {
 
         asrWeb.loadUrl("http://127.0.0.1:$port/asr/")
         showTab(0)
+        handleOpenTab(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenTab(intent)
+    }
+
+    /** The floating bubble opens the app directly on the «گفتار به متن» tab. */
+    private fun handleOpenTab(intent: Intent?) {
+        if (intent?.getStringExtra(EXTRA_OPEN_TAB) == TAB_ASR) {
+            showTab(0)
+            intent.removeExtra(EXTRA_OPEN_TAB)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        val pendingOverlay = bubblePrefs.getBoolean(KEY_PENDING_OVERLAY, false)
+        val canOverlay = Settings.canDrawOverlays(this)
+        if (pendingOverlay) {
+            bubblePrefs.edit().putBoolean(KEY_PENDING_OVERLAY, false).apply()
+            if (canOverlay) {
+                enableBubble()
+            } else {
+                Toast.makeText(this, "بدون اجازه «نمایش روی سایر برنامه‌ها» حباب شناور کار نمی‌کند", Toast.LENGTH_LONG).show()
+            }
+        } else if (isBubbleOn() && canOverlay) {
+            // Make sure the service is alive again after the activity was recreated.
+            startBubbleService(false)
+        }
+        updateBubbleUi()
+    }
+
+    // ------------------------------------------------------------------ floating bubble toggle
+
+    private fun isBubbleOn(): Boolean = bubblePrefs.getBoolean(KEY_BUBBLE_ENABLED, false)
+
+    private fun updateBubbleUi() {
+        val on = isBubbleOn() && Settings.canDrawOverlays(this)
+        bubbleToggle.text = getString(if (on) R.string.bubble_toggle_on else R.string.bubble_toggle_off)
+        bubbleToggle.setBackgroundResource(if (on) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
+        bubbleToggle.setTextColor(if (on) Color.WHITE else chipIdleColor)
+    }
+
+    private fun toggleBubble() {
+        if (isBubbleOn()) {
+            bubblePrefs.edit().putBoolean(KEY_BUBBLE_ENABLED, false).apply()
+            stopService(Intent(this, FloatingBubbleService::class.java))
+            updateBubbleUi()
+            Toast.makeText(this, "حباب شناور خاموش شد", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!Settings.canDrawOverlays(this)) {
+            bubblePrefs.edit().putBoolean(KEY_PENDING_OVERLAY, true).apply()
+            Toast.makeText(
+                this,
+                "برای نمایش حباب شناور، گزینه «نمایش روی سایر برنامه‌ها» را برای این برنامه روشن کنید",
+                Toast.LENGTH_LONG
+            ).show()
+            try {
+                val i = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                startActivity(i)
+            } catch (e: Exception) {
+                try {
+                    startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION))
+                } catch (e2: Exception) {
+                    Toast.makeText(this, "باز کردن تنظیمات ممکن نشد", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
+        enableBubble()
+    }
+
+    private fun enableBubble() {
+        bubblePrefs.edit().putBoolean(KEY_BUBBLE_ENABLED, true).putBoolean(KEY_PENDING_OVERLAY, false).apply()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        startBubbleService(true)
+        updateBubbleUi()
+    }
+
+    private fun startBubbleService(showToast: Boolean) {
+        try {
+            val i = Intent(this, FloatingBubbleService::class.java)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
+            if (showToast) {
+                Toast.makeText(this, "حباب شناور روشن شد؛ گوشه صفحه ظاهر می‌شود", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            if (showToast) Toast.makeText(this, "روشن کردن حباب شناور ممکن نشد", Toast.LENGTH_SHORT).show()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -104,7 +216,7 @@ class MainActivity : Activity() {
         s.mediaPlaybackRequiresUserGesture = false
         s.javaScriptCanOpenWindowsAutomatically = false
         s.cacheMode = WebSettings.LOAD_NO_CACHE
-        wv.setBackgroundColor(Color.parseColor("#F6F6F4"))
+        wv.setBackgroundColor(pageBgColor)
         wv.webViewClient = WebViewClient()
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
@@ -136,6 +248,17 @@ class MainActivity : Activity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQUEST_NOTIFICATIONS) {
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                Toast.makeText(
+                    this,
+                    "اعلان‌ها خاموش است؛ حباب کار می‌کند اما اندروید ممکن است دیرتر آن را ببندد",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+            return
+        }
         if (requestCode != REQUEST_AUDIO) return
         val req = pendingAudioRequest
         pendingAudioRequest = null
@@ -156,8 +279,8 @@ class MainActivity : Activity() {
         translateWeb.visibility = if (translate) View.VISIBLE else View.GONE
         tabAsr.setTextColor(if (translate) inactiveColor else activeColor)
         tabTranslate.setTextColor(if (translate) activeColor else inactiveColor)
-        tabAsr.setBackgroundColor(if (translate) Color.TRANSPARENT else activeTabBg)
-        tabTranslate.setBackgroundColor(if (translate) activeTabBg else Color.TRANSPARENT)
+        tabAsr.setBackgroundResource(if (translate) R.drawable.bg_tab_inactive else R.drawable.bg_tab_active)
+        tabTranslate.setBackgroundResource(if (translate) R.drawable.bg_tab_active else R.drawable.bg_tab_inactive)
         if (translate && !translateLoaded) {
             translateLoaded = true
             translateWeb.loadUrl("http://127.0.0.1:$port/translate/")
@@ -241,6 +364,11 @@ class MainActivity : Activity() {
 
     companion object {
         private const val REQUEST_AUDIO = 1001
+        private const val REQUEST_NOTIFICATIONS = 1002
+        private const val KEY_BUBBLE_ENABLED = "enabled"
+        private const val KEY_PENDING_OVERLAY = "pending"
+        const val EXTRA_OPEN_TAB = "open_tab"
+        const val TAB_ASR = "asr"
     }
 }
 

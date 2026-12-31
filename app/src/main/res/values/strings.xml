@@ -3,4 +3,10 @@
     <string name="app_name">گفتار و ترجمه آفلاین</string>
     <string name="tab_asr">گفتار به متن</string>
     <string name="tab_translate">ترجمه</string>
+    <string name="bubble_toggle_on">حباب شناور: روشن</string>
+    <string name="bubble_toggle_off">حباب شناور: خاموش</string>
+    <string name="bubble_channel_name">حباب شناور</string>
+    <string name="bubble_channel_desc">نگه داشتن حباب میانبر «گفتار به متن» در گوشه صفحه</string>
+    <string name="bubble_notif_title">حباب شناور فعال است</string>
+    <string name="bubble_notif_text">برای باز کردن «گفتار به متن» روی حباب بزنید</string>
 </resources>
