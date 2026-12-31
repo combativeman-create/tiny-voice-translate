@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  v1.2 smart bubble configuration.
+
+  The service only listens for focus / window changes to decide WHETHER an editable text field
+  is active (and whether the soft keyboard is on screen), so it can show or hide the offline
+  dictation bubble. It never reads, stores or sends the content of any field, and nothing leaves
+  the device (the app has no remote server; INTERNET is used only for the 127.0.0.1 asset server).
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeViewFocused|typeWindowStateChanged|typeWindowContentChanged|typeViewClicked"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagReportViewIds|flagRetrieveInteractiveWindows|flagDefault"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/accessibility_service_description"
+    android:notificationTimeout="150"
+    android:summary="@string/accessibility_service_summary" />

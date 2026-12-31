@@ -3,10 +3,34 @@
     <string name="app_name">گفتار و ترجمه آفلاین</string>
     <string name="tab_asr">گفتار به متن</string>
     <string name="tab_translate">ترجمه</string>
-    <string name="bubble_toggle_on">حباب شناور: روشن</string>
-    <string name="bubble_toggle_off">حباب شناور: خاموش</string>
+
+    <!-- v1.2 bubble bar -->
+    <string name="smart_toggle_on">حباب هوشمند: روشن</string>
+    <string name="smart_toggle_off">حباب هوشمند: خاموش</string>
+    <string name="bubble_toggle_on">حباب دستی: روشن</string>
+    <string name="bubble_toggle_off">حباب دستی: خاموش</string>
+
+    <string name="smart_enable_hint_toast">در صفحه بعد، سرویس «حباب هوشمند گفتار» را در بخش دسترس‌پذیری روشن کنید تا حباب خودکار کنار فیلد نوشتن ظاهر شود</string>
+    <string name="smart_bubble_enabled_toast">حباب هوشمند روشن شد؛ حالا کنار هر فیلد نوشتن خودکار ظاهر می‌شود</string>
+    <string name="smart_bubble_disabled_toast">حباب هوشمند خاموش شد</string>
+    <string name="manual_bubble_enabled_toast">حباب دستی روشن شد؛ همیشه گوشه صفحه می‌ماند</string>
+    <string name="open_settings_failed">باز کردن تنظیمات ممکن نشد</string>
+
+    <!-- copy / paste back -->
+    <string name="copy_done">متن کپی شد</string>
+    <string name="paste_returning">برمی‌گردم به برنامه قبلی و متن را درج می‌کنم…</string>
+    <string name="paste_clipboard_only">متن کپی شد؛ در فیلد مورد نظر بچسبانید</string>
+    <string name="paste_done">متن در فیلد قبلی درج شد</string>
+
+    <!-- floating bubble -->
+    <string name="bubble_content_desc">حباب گفتار — باز کردن ضبط گفتار به متن</string>
     <string name="bubble_channel_name">حباب شناور</string>
     <string name="bubble_channel_desc">نگه داشتن حباب میانبر «گفتار به متن» در گوشه صفحه</string>
     <string name="bubble_notif_title">حباب شناور فعال است</string>
     <string name="bubble_notif_text">برای باز کردن «گفتار به متن» روی حباب بزنید</string>
+
+    <!-- AccessibilityService (smart bubble) shown in Android settings -->
+    <string name="accessibility_service_label">حباب هوشمند گفتار</string>
+    <string name="accessibility_service_summary">نمایش حباب میانبر گفتار کنار فیلد نوشتن — کاملاً آفلاین</string>
+    <string name="accessibility_service_description">سرویس «حباب هوشمند گفتار» فقط روی همین گوشی بررسی می‌کند که آیا فیلد نوشتن فعال است یا خیر، تا حباب میانبر «گفتار به متن» را نشان دهد یا پنهان کند. این سرویس هیچ متنی را نمی‌خواند، ذخیره نمی‌کند و هیچ چیزی به اینترنت نمی‌فرستد.</string>
 </resources>

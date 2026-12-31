@@ -51,6 +51,11 @@ progress::-webkit-progress-value { background: linear-gradient(90deg, var(--acce
 /* --- Persian offline app additions --- */
 #toTranslate { display: block; width: 100%; margin: 4px 0 10px; padding: 12px; font-size: 15px; font-weight: 700; border-radius: 12px; }
 #toTranslate:disabled { opacity: .45; }
+/* v1.2: send the transcript back to the field the smart bubble was opened from */
+#copyRow { display: flex; gap: 8px; margin: 0 0 10px; }
+#copyRow button { flex: 1 1 0; min-width: 0; padding: 11px 8px; font-size: 14px; font-weight: 700; border-radius: 12px; }
+#copyRow #sendBack { background: var(--accent); border-color: var(--accent-bright); color: #fff; }
+#copyRow button:disabled { opacity: .45; }
 #model, #lang { display: none !important; }
 </style>
 </head>
@@ -76,6 +81,10 @@ progress::-webkit-progress-value { background: linear-gradient(90deg, var(--acce
     <button id="save" hidden>ذخیره صدا</button>
   </div>
   <button id="toTranslate" class="primary" disabled>ترجمه این متن ←</button>
+  <div id="copyRow">
+    <button id="copyOut" disabled>کپی متن</button>
+    <button id="sendBack" disabled>کپی و درج در فیلد قبلی</button>
+  </div>
   <div id="dl" hidden></div>
   <div id="status">در حال آماده‌سازی…</div>
   <div id="lid" hidden></div>
@@ -496,7 +505,10 @@ $("out").addEventListener("scroll", () => { const o = $("out"); follow = o.scrol
 const frozenEl = document.createElement("span"), openEl = document.createElement("span"), tailEl = document.createElement("span");
 tailEl.className = "tail";
 function show() {
-  $("toTranslate").disabled = !transcriptText().trim();
+  const hasText = !!transcriptText().trim();
+  $("toTranslate").disabled = !hasText;
+  $("copyOut").disabled = !hasText;
+  $("sendBack").disabled = !hasText;
   const out = $("out");
   if (!frozen.length && !openW.length && !tail.length) { out.innerHTML = '<span class="empty">متن گفتار اینجا نمایش داده می‌شود. دکمه «ضبط» را بزنید یا یک فایل صوتی/ویدیویی انتخاب کنید.</span>'; return; }
   if (!out.contains(frozenEl)) { out.innerHTML = ""; out.append(frozenEl, openEl, tailEl); }
@@ -870,6 +882,37 @@ $("toTranslate").onclick = () => {
   const text = transcriptText();
   if (!text.trim()) return;
   if (window.AndroidBridge && window.AndroidBridge.openTranslate) window.AndroidBridge.openTranslate(text);
+};
+
+// ---- v1.2: copy the transcript, or paste it straight into the previous app's text field ----
+$("copyOut").onclick = () => {
+  const text = transcriptText();
+  if (!text.trim()) return;
+  if (window.AndroidBridge && window.AndroidBridge.copyText) {
+    window.AndroidBridge.copyText(text);
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+};
+$("sendBack").onclick = () => {
+  const text = transcriptText();
+  if (!text.trim()) return;
+  if (window.AndroidBridge && window.AndroidBridge.deliverBack) {
+    window.AndroidBridge.deliverBack(text);
+  } else if (window.AndroidBridge && window.AndroidBridge.copyText) {
+    window.AndroidBridge.copyText(text);
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text).catch(() => {});
+  }
+};
+// called by MainActivity when the smart bubble opens the app straight to dictation
+window.__tinyvtDictationReady = () => {
+  try {
+    if (recording) return;
+    if (!transcriptText().trim()) status("آمادهٔ دیکته: دکمه «ضبط» را بزنید و صحبت کنید؛ بعد «کپی و درج در فیلد قبلی» را بزنید.");
+    const mic = $("mic");
+    if (mic && !mic.disabled) mic.focus();
+  } catch (e) {}
 };
 boot().catch(err => status("راه‌اندازی ناموفق بود: " + esc(err.message)));
 </script>

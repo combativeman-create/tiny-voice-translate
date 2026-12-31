@@ -44,6 +44,22 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Floating voice shortcut bubble" />
         </service>
+
+        <!-- v1.2 smart bubble: appears only while an editable text field is focused / keyboard is open.
+             Bound by the system through the BIND_ACCESSIBILITY_SERVICE permission; the user turns it
+             on with one switch in Settings > Accessibility. -->
+        <service
+            android:name=".BubbleAccessibilityService"
+            android:exported="true"
+            android:label="@string/accessibility_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
     </application>
 
 </manifest>

@@ -1,10 +1,12 @@
 package com.local.tinyvt
 
 import android.Manifest
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -17,6 +19,7 @@ import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.view.View
+import android.view.accessibility.AccessibilityManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.WebChromeClient
@@ -52,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var translateWeb: WebView
     private lateinit var tabAsr: TextView
     private lateinit var tabTranslate: TextView
+    private lateinit var smartToggle: TextView
     private lateinit var bubbleToggle: TextView
 
     private var server: AssetServer? = null
@@ -59,6 +63,8 @@ class MainActivity : Activity() {
 
     private var translateLoaded = false
     private var translateReady = false
+    private var asrPageLoaded = false
+    private var pendingDictation = false
 
     @Volatile
     private var pendingTranslateText: String? = null
@@ -81,9 +87,12 @@ class MainActivity : Activity() {
         translateWeb = findViewById(R.id.translateWebView)
         tabAsr = findViewById(R.id.tabAsr)
         tabTranslate = findViewById(R.id.tabTranslate)
+        smartToggle = findViewById(R.id.smartToggle)
         bubbleToggle = findViewById(R.id.bubbleToggle)
 
+        smartToggle.setOnClickListener { onSmartToggleClick() }
         bubbleToggle.setOnClickListener { toggleBubble() }
+        updateSmartUi()
         updateBubbleUi()
 
         val srv = AssetServer(assets, "www")
@@ -115,11 +124,26 @@ class MainActivity : Activity() {
         handleOpenTab(intent)
     }
 
-    /** The floating bubble opens the app directly on the «گفتار به متن» tab. */
+    /** The floating bubble opens the app directly on the «گفتار به متن» tab, ready to dictate. */
     private fun handleOpenTab(intent: Intent?) {
         if (intent?.getStringExtra(EXTRA_OPEN_TAB) == TAB_ASR) {
             showTab(0)
             intent.removeExtra(EXTRA_OPEN_TAB)
+            if (intent.getBooleanExtra(EXTRA_DICTATION, false)) {
+                intent.removeExtra(EXTRA_DICTATION)
+                pendingDictation = true
+                if (asrPageLoaded) {
+                    pendingDictation = false
+                    asrWeb.post { triggerDictationReady() }
+                }
+            }
+        }
+    }
+
+    private fun triggerDictationReady() {
+        try {
+            asrWeb.evaluateJavascript("window.__tinyvtDictationReady && window.__tinyvtDictationReady()", null)
+        } catch (e: Exception) {
         }
     }
 
@@ -138,7 +162,77 @@ class MainActivity : Activity() {
             // Make sure the service is alive again after the activity was recreated.
             startBubbleService(false)
         }
+        val pendingAccessibility = bubblePrefs.getBoolean(BubblePrefs.KEY_PENDING_ACCESSIBILITY, false)
+        if (pendingAccessibility) {
+            bubblePrefs.edit().putBoolean(BubblePrefs.KEY_PENDING_ACCESSIBILITY, false).apply()
+            if (isAccessibilityServiceEnabled()) {
+                bubblePrefs.edit().putBoolean(BubblePrefs.KEY_SMART_ENABLED, true).apply()
+                Toast.makeText(this, getString(R.string.smart_bubble_enabled_toast), Toast.LENGTH_LONG).show()
+            }
+        }
+        updateSmartUi()
         updateBubbleUi()
+    }
+
+    // ------------------------------------------------------------------ smart bubble (AccessibilityService)
+
+    private fun isSmartEnabled(): Boolean = bubblePrefs.getBoolean(BubblePrefs.KEY_SMART_ENABLED, true)
+
+    /** Is «حباب هوشمند گفتار» switched on in Android's Accessibility settings? */
+    private fun isAccessibilityServiceEnabled(): Boolean {
+        try {
+            val am = getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+            val list = am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+            val targetClass = BubbleAccessibilityService::class.java.name
+            for (info in list) {
+                val si = info.resolveInfo?.serviceInfo ?: continue
+                if (si.packageName == packageName && si.name == targetClass) return true
+            }
+        } catch (e: Exception) {
+        }
+        try {
+            val flat = Settings.Secure.getString(
+                contentResolver,
+                Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ) ?: ""
+            val cn = ComponentName(this, BubbleAccessibilityService::class.java)
+            val full = cn.flattenToString()
+            val short = cn.flattenToShortString()
+            for (part in flat.split(':')) {
+                if (part.equals(full, true) || part.equals(short, true)) return true
+            }
+        } catch (e: Exception) {
+        }
+        return false
+    }
+
+    private fun updateSmartUi() {
+        val on = isAccessibilityServiceEnabled() && isSmartEnabled()
+        smartToggle.text = getString(if (on) R.string.smart_toggle_on else R.string.smart_toggle_off)
+        smartToggle.setBackgroundResource(if (on) R.drawable.bg_chip_on else R.drawable.bg_chip_off)
+        smartToggle.setTextColor(if (on) Color.WHITE else chipIdleColor)
+    }
+
+    private fun onSmartToggleClick() {
+        if (!isAccessibilityServiceEnabled()) {
+            // First time: walk the user to the one Accessibility switch that turns the bubble on.
+            bubblePrefs.edit().putBoolean(BubblePrefs.KEY_PENDING_ACCESSIBILITY, true).apply()
+            Toast.makeText(this, getString(R.string.smart_enable_hint_toast), Toast.LENGTH_LONG).show()
+            try {
+                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (e: Exception) {
+                Toast.makeText(this, getString(R.string.open_settings_failed), Toast.LENGTH_SHORT).show()
+            }
+            return
+        }
+        val next = !isSmartEnabled()
+        bubblePrefs.edit().putBoolean(BubblePrefs.KEY_SMART_ENABLED, next).apply()
+        updateSmartUi()
+        Toast.makeText(
+            this,
+            getString(if (next) R.string.smart_bubble_enabled_toast else R.string.smart_bubble_disabled_toast),
+            Toast.LENGTH_SHORT
+        ).show()
     }
 
     // ------------------------------------------------------------------ floating bubble toggle
@@ -198,7 +292,7 @@ class MainActivity : Activity() {
             val i = Intent(this, FloatingBubbleService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(i) else startService(i)
             if (showToast) {
-                Toast.makeText(this, "حباب شناور روشن شد؛ گوشه صفحه ظاهر می‌شود", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this, getString(R.string.manual_bubble_enabled_toast), Toast.LENGTH_SHORT).show()
             }
         } catch (e: Exception) {
             if (showToast) Toast.makeText(this, "روشن کردن حباب شناور ممکن نشد", Toast.LENGTH_SHORT).show()
@@ -217,7 +311,18 @@ class MainActivity : Activity() {
         s.javaScriptCanOpenWindowsAutomatically = false
         s.cacheMode = WebSettings.LOAD_NO_CACHE
         wv.setBackgroundColor(pageBgColor)
-        wv.webViewClient = WebViewClient()
+        wv.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                if (view === asrWeb) {
+                    asrPageLoaded = true
+                    if (pendingDictation) {
+                        pendingDictation = false
+                        triggerDictationReady()
+                    }
+                }
+            }
+        }
         wv.webChromeClient = object : WebChromeClient() {
             override fun onPermissionRequest(request: PermissionRequest) {
                 handleWebPermission(request)
@@ -288,6 +393,14 @@ class MainActivity : Activity() {
         if (translate) translateWeb.requestFocus() else asrWeb.requestFocus()
     }
 
+    private fun copyToClipboard(t: String) {
+        try {
+            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            cm.setPrimaryClip(ClipData.newPlainText("tinyvt", t))
+        } catch (e: Exception) {
+        }
+    }
+
     private fun deliverPendingText() {
         val text = pendingTranslateText ?: return
         if (!translateReady) return
@@ -320,10 +433,32 @@ class MainActivity : Activity() {
         fun copyText(text: String?) {
             val t = text ?: return
             runOnUiThread {
-                try {
-                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    cm.setPrimaryClip(ClipData.newPlainText("tinyvt", t))
-                } catch (e: Exception) {
+                copyToClipboard(t)
+                Toast.makeText(this@MainActivity, getString(R.string.copy_done), Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        /** True when the smart bubble service is on, so «درج در فیلد قبلی» can paste back. */
+        @JavascriptInterface
+        fun deliverReady(): Boolean = BubbleAccessibilityService.isConnected()
+
+        /**
+         * «کپی و درج در فیلد قبلی»: copy the transcript, return to the previous app and let
+         * BubbleAccessibilityService paste it into the focused field (clipboard is the fallback).
+         */
+        @JavascriptInterface
+        fun deliverBack(text: String?) {
+            val t = text?.trim().orEmpty()
+            if (t.isEmpty()) return
+            runOnUiThread {
+                copyToClipboard(t)
+                val svc = BubbleAccessibilityService.instance
+                if (svc != null) {
+                    svc.armPasteBack()
+                    Toast.makeText(this@MainActivity, getString(R.string.paste_returning), Toast.LENGTH_SHORT).show()
+                    moveTaskToBack(true)
+                } else {
+                    Toast.makeText(this@MainActivity, getString(R.string.paste_clipboard_only), Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -365,9 +500,10 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_AUDIO = 1001
         private const val REQUEST_NOTIFICATIONS = 1002
-        private const val KEY_BUBBLE_ENABLED = "enabled"
-        private const val KEY_PENDING_OVERLAY = "pending"
+        private const val KEY_BUBBLE_ENABLED = BubblePrefs.KEY_BUBBLE_ENABLED
+        private const val KEY_PENDING_OVERLAY = BubblePrefs.KEY_PENDING_OVERLAY
         const val EXTRA_OPEN_TAB = "open_tab"
+        const val EXTRA_DICTATION = "dictation"
         const val TAB_ASR = "asr"
     }
 }
